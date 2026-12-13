@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<!--
+  ============================================================
+  COMO CONFIGURAR (gratuito, leva ~5 minutos):
+
+  1. Vá em https://console.firebase.google.com e crie um projeto
+     (qualquer nome). Não precisa de cartão de crédito.
+  2. No menu lateral, vá em "Build" > "Realtime Database" > "Criar
+     banco de dados". Escolha uma região e inicie em "modo de teste"
+     (regras abertas por 30 dias — depois é bom apertar as regras,
+     veja o passo 5).
+  3. No menu lateral, clique na engrenagem > "Configurações do
+     projeto" > role até "Seus aplicativos" > clique no ícone "</>"
+     (Web) > registre o app (não precisa de Hosting).
+  4. Copie o objeto "firebaseConfig" que aparece e cole no lugar do
+     objeto firebaseConfig logo abaixo, substituindo os valores
+     "COLE_AQUI" / "SEU-PROJETO".
+  5. (Recomendado) Depois de testar, troque as regras do Realtime
+     Database (aba "Regras") para algo como:
+       { "rules": { "rooms": { "$room": { ".read": true, ".write": true } } } }
+     Isso já é o padrão do modo de teste — só evita que ele expire
+     e bloqueie tudo depois de 30 dias.
+  6. Hospede este arquivo .html em qualquer lugar (Netlify, Vercel,
+     GitHub Pages) ou simplesmente abra localmente no navegador —
+     como agora os dados moram no Firebase (não mais no Claude),
+     funciona de qualquer lugar, para qualquer pessoa com o arquivo
+     ou o link.
+  ============================================================
+-->
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Frequência — Chat por Sala</title>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-database-compat.js"></script>
+<script>
+  // ====== CONFIGURAÇÃO DO FIREBASE ======
+  // Substitua pelos dados do SEU projeto Firebase (veja instruções no final do arquivo, em comentário).
+  const firebaseConfig = {
+    apiKey: "COLE_AQUI",
+    authDomain: "SEU-PROJETO.firebaseapp.com",
+    databaseURL: "https://SEU-PROJETO-default-rtdb.firebaseio.com",
+    projectId: "SEU-PROJETO",
+  };
+  firebase.initializeApp(firebaseConfig);
+  const db = firebase.database();
+</script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap');
+
+  :root{
+    --bg: #14171a;
+    --panel: #1b1f23;
+    --panel-raised: #21262b;
+    --line: #33393f;
+    --amber: #e8a33d;
+    --amber-dim: #8a6428;
+    --cream: #f2ede3;
+    --cream-dim: #9aa0a6;
+    --green: #6fae82;
+    --red: #c56a5a;
+  }
+
+  *{ box-sizing: border-box; }
+  html,body{ height:100%; }
+  body{
+    margin:0;
+    background: var(--bg);
+    background-image:
+      radial-gradient(circle at 50% 0%, rgba(232,163,61,0.06), transparent 60%);
+    color: var(--cream);
+    font-family: 'IBM Plex Sans', sans-serif;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    min-height:100vh;
+    padding: 20px;
+  }
+
+  .device{
+    width: 100%;
+    max-width: 480px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: 0 30px 60px -20px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.03);
+    overflow: hidden;
+  }
+
+  .device-header{
+    padding: 18px 22px 14px;
+    border-bottom: 1px solid var(--line);
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+  }
+  .brand{
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    color: var(--cream-dim);
+  }
+  .brand b{ color: var(--amber); }
+  .status-dot{
+    width:8px; height:8px; border-radius:50%;
+    background: var(--line);
+    box-shadow: 0 0 0 3px rgba(255,255,255,0.02);
+    transition: background .3s, box-shadow .3s;
+  }
+  .status-dot.live{
+    background: var(--green);
+    box-shadow: 0 0 8px 1px rgba(111,174,130,0.7);
+  }
+
+  .tuner{ padding: 34px 28px 30px; }
+  .tuner-label{
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    color: var(--cream-dim);
+    text-align:center;
+    margin-bottom: 18px;
+  }
+
+  .dial-readout{
+    background: #0e1113;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 22px 16px;
+    text-align:center;
+    margin-bottom: 22px;
+    position: relative;
+  }
+  .dial-readout::before{
+    content:'';
+    position:absolute; inset:0;
+    border-radius: 10px;
+    background: repeating-linear-gradient(180deg, rgba(255,255,255,0.015) 0px, rgba(255,255,255,0.015) 1px, transparent 1px, transparent 3px);
+    pointer-events:none;
+  }
+  #roomInput{
+    width: 100%;
+    background: transparent;
+    border: none;
+    outline: none;
+    text-align:center;
+    font-family:'IBM Plex Mono', monospace;
+    font-weight: 700;
+    font-size: 48px;
+    letter-spacing: 8px;
+    color: var(--amber);
+    text-shadow: 0 0 18px rgba(232,163,61,0.45);
+    caret-color: var(--amber);
+  }
+  #roomInput::placeholder{
+    color: var(--amber-dim);
+    text-shadow: none;
+  }
+  .dial-ticks{
+    display:flex;
+    justify-content:center;
+    gap: 4px;
+    margin-top: 10px;
+  }
+  .dial-ticks span{
+    width: 2px; height: 8px;
+    background: var(--line);
+  }
+
+  .field-row{ margin-bottom: 16px; }
+  .field-row label{
+    display:block;
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--cream-dim);
+    margin-bottom: 8px;
+  }
+  .field-row input[type="text"]{
+    width: 100%;
+    background: var(--panel-raised);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 12px 14px;
+    color: var(--cream);
+    font-family: 'IBM Plex Sans', sans-serif;
+    font-size: 14px;
+    outline: none;
+    transition: border-color .2s;
+  }
+  .field-row input[type="text"]:focus{ border-color: var(--amber-dim); }
+
+  .btn{
+    width: 100%;
+    padding: 14px;
+    border-radius: 8px;
+    border: none;
+    background: var(--amber);
+    color: #1a1305;
+    font-family: 'IBM Plex Mono', monospace;
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: filter .15s, transform .05s;
+  }
+  .btn:hover{ filter: brightness(1.08); }
+  .btn:active{ transform: scale(0.98); }
+  .btn:disabled{
+    background: var(--line);
+    color: var(--cream-dim);
+    cursor: not-allowed;
+  }
+
+  .hint{
+    text-align:center;
+    font-size: 12px;
+    color: var(--cream-dim);
+    margin-top: 16px;
+    line-height: 1.5;
+  }
+  .hint b{ color: var(--amber); font-family:'IBM Plex Mono', monospace; }
+
+  .error-msg{
+    color: var(--red);
+    font-size: 12px;
+    text-align:center;
+    margin-top: 10px;
+    min-height: 16px;
+    font-family:'IBM Plex Mono', monospace;
+  }
+
+  .chat-screen{ display:none; flex-direction:column; height: 620px; max-height: 78vh; }
+  .chat-screen.active{ display:flex; }
+  .tuner.hidden{ display:none; }
+
+  .chat-topbar{
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--line);
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    background: var(--panel-raised);
+  }
+  .chat-freq{
+    font-family:'IBM Plex Mono', monospace;
+    font-weight:700;
+    font-size: 20px;
+    letter-spacing: 3px;
+    color: var(--amber);
+  }
+  .chat-freq span{
+    font-size: 10px;
+    color: var(--cream-dim);
+    letter-spacing: 2px;
+    display:block;
+    font-weight: 400;
+    margin-top:2px;
+  }
+  .leave-btn{
+    background:none;
+    border: 1px solid var(--line);
+    color: var(--cream-dim);
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    padding: 8px 12px;
+    border-radius: 6px;
+    cursor:pointer;
+    transition: border-color .2s, color .2s;
+  }
+  .leave-btn:hover{ border-color: var(--red); color: var(--red); }
+
+  .messages{
+    flex:1;
+    overflow-y: auto;
+    padding: 18px;
+    display:flex;
+    flex-direction:column;
+    gap: 12px;
+    background: linear-gradient(var(--bg), var(--bg));
+  }
+  .messages::-webkit-scrollbar{ width: 6px; }
+  .messages::-webkit-scrollbar-thumb{ background: var(--line); border-radius: 3px; }
+
+  .msg{
+    max-width: 82%;
+    padding: 9px 12px;
+    border-radius: 10px;
+    background: var(--panel-raised);
+    border: 1px solid var(--line);
+    font-size: 14px;
+    line-height: 1.45;
+    word-wrap: break-word;
+    animation: fadein .25s ease;
+  }
+  @keyframes fadein{ from{ opacity:0; transform: translateY(4px);} to{opacity:1; transform:none;} }
+
+  .msg.mine{
+    align-self: flex-end;
+    background: rgba(232,163,61,0.12);
+    border-color: var(--amber-dim);
+  }
+  .msg.system{
+    align-self: center;
+    background: transparent;
+    border: none;
+    color: var(--cream-dim);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    padding: 4px 0;
+  }
+  .msg-meta{
+    font-family:'IBM Plex Mono', monospace;
+    font-size: 10px;
+    color: var(--amber);
+    margin-bottom: 3px;
+    letter-spacing: 0.5px;
+  }
+  .msg.mine .msg-meta{ color: var(--green); text-align:right; }
+  .msg-time{ color: var(--cream-dim); font-weight:400; margin-left: 6px; }
+
+  .empty-state{
+    margin: auto;
+    text-align:center;
+    color: var(--cream-dim);
+    font-size: 13px;
+    font-family:'IBM Plex Mono', monospace;
+    letter-spacing: 1px;
+    line-height: 1.8;
+  }
+  .empty-state .big{
+    font-size: 40px;
+    display:block;
+    margin-bottom: 10px;
+    filter: grayscale(1) opacity(0.5);
+  }
+
+  .composer{
+    display:flex;
+    gap: 8px;
+    padding: 14px;
+    border-top: 1px solid var(--line);
+    background: var(--panel-raised);
+  }
+  .composer input{
+    flex:1;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 12px 14px;
+    color: var(--cream);
+    font-family: 'IBM Plex Sans', sans-serif;
+    font-size: 14px;
+    outline: none;
+  }
+  .composer input:focus{ border-color: var(--amber-dim); }
+  .composer button{
+    background: var(--amber);
+    border:none;
+    border-radius: 8px;
+    padding: 0 18px;
+    color: #1a1305;
+    font-weight: 700;
+    font-family: 'IBM Plex Mono', monospace;
+    cursor:pointer;
+    transition: filter .15s;
+  }
+  .composer button:hover{ filter: brightness(1.08); }
+  .composer button:disabled{ background: var(--line); color: var(--cream-dim); cursor:not-allowed; }
+
+  @media (prefers-reduced-motion: reduce){ .msg{ animation: none; } }
+</style>
+</head>
+<body>
+
+<div class="device">
+  <div class="device-header">
+    <div class="brand"><b>FREQUÊNCIA</b> · chat por sala</div>
+    <div class="status-dot" id="statusDot"></div>
+  </div>
+
+  <div class="tuner" id="tunerScreen">
+    <div class="tuner-label">Sintonize uma sala</div>
+
+    <div class="dial-readout">
+      <input id="roomInput" type="text" inputmode="numeric" maxlength="6" placeholder="0000" autocomplete="off">
+      <div class="dial-ticks">
+        <span></span><span></span><span></span><span></span><span></span>
+        <span></span><span></span><span></span><span></span><span></span>
+        <span></span><span></span><span></span><span></span><span></span>
+      </div>
+    </div>
+
+    <div class="field-row">
+      <label>Seu apelido</label>
+      <input type="text" id="nickInput" maxlength="20" placeholder="Como querem te chamar?">
+    </div>
+
+    <div class="field-row">
+      <label>Qual é a chave combinada?</label>
+      <input type="text" id="keyInput" maxlength="40" placeholder="Opcional — uma palavra ou frase combinada">
+    </div>
+
+    <button class="btn" id="enterBtn">Entrar na sala</button>
+    <div class="error-msg" id="errorMsg"></div>
+
+    <div class="hint">Alguém te mandou um número? Digite-o acima.<br>Para criar uma sala nova, invente um número como <b>7734</b> e mande pra quem quiser chamar.<br>Se usar chave secreta, combine o mesmo número com a outra pessoa — sem ela ninguém decifra as mensagens.</div>
+  </div>
+
+  <div class="chat-screen" id="chatScreen">
+    <div class="chat-topbar">
+      <div class="chat-freq" id="chatFreqLabel">0000<span>SALA ATIVA</span></div>
+      <button class="leave-btn" id="leaveBtn">Sair</button>
+    </div>
+    <div class="messages" id="messages">
+      <div class="empty-state" id="emptyState"><span class="big">📻</span>Sala silenciosa.<br>Diga algo pra começar.</div>
+    </div>
+    <div class="composer">
+      <input type="text" id="msgInput" placeholder="Escreva sua mensagem…" maxlength="500">
+      <button id="sendBtn">Enviar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  let currentRoom = null;
+  let currentNick = null;
+  let currentKey = '';
+  let clientId = Math.random().toString(36).slice(2, 10);
+
+  function encryptText(text, key){
+    if (!key) return text;
+    let out = '';
+    for (let i = 0; i < text.length; i++){
+      const shift = key.charCodeAt(i % key.length);
+      out += String.fromCharCode((text.charCodeAt(i) + shift) % 65536);
+    }
+    return out;
+  }
+  function decryptText(text, key){
+    if (!key) return text;
+    let out = '';
+    for (let i = 0; i < text.length; i++){
+      const shift = key.charCodeAt(i % key.length);
+      out += String.fromCharCode((text.charCodeAt(i) - shift + 65536) % 65536);
+    }
+    return out;
+  }
+
+  const tunerScreen = document.getElementById('tunerScreen');
+  const chatScreen = document.getElementById('chatScreen');
+  const roomInput = document.getElementById('roomInput');
+  const nickInput = document.getElementById('nickInput');
+  const keyInput = document.getElementById('keyInput');
+  const enterBtn = document.getElementById('enterBtn');
+  const errorMsg = document.getElementById('errorMsg');
+  const chatFreqLabel = document.getElementById('chatFreqLabel');
+  const messagesEl = document.getElementById('messages');
+  const emptyState = document.getElementById('emptyState');
+  const msgInput = document.getElementById('msgInput');
+  const sendBtn = document.getElementById('sendBtn');
+  const leaveBtn = document.getElementById('leaveBtn');
+  const statusDot = document.getElementById('statusDot');
+
+  roomInput.addEventListener('input', () => {
+    roomInput.value = roomInput.value.replace(/[^0-9a-zA-Z]/g, '').toUpperCase();
+  });
+
+  function setStatus(live){ statusDot.classList.toggle('live', !!live); }
+
+  function roomRef(room){ return db.ref('rooms/' + room + '/messages'); }
+  let roomListener = null;
+
+  async function enterRoom(){
+    const room = roomInput.value.trim();
+    const nick = nickInput.value.trim();
+    const keyRaw = keyInput.value.trim();
+    errorMsg.textContent = '';
+
+    if (!room){ errorMsg.textContent = 'Digite o número da sala.'; return; }
+    if (!nick){ errorMsg.textContent = 'Digite um apelido.'; return; }
+
+    enterBtn.disabled = true;
+    enterBtn.textContent = 'Sintonizando…';
+
+    try{
+      currentRoom = room;
+      currentNick = nick;
+      currentKey = keyRaw || '';
+
+      tunerScreen.classList.add('hidden');
+      chatScreen.classList.add('active');
+      chatFreqLabel.innerHTML = room + '<span>' + (currentKey ? 'SALA ATIVA · CIFRADA' : 'SALA ATIVA') + '</span>';
+
+      startListening();
+      await postSystemMessage(nick + ' entrou na sala');
+      setStatus(true);
+      msgInput.focus();
+    } catch(err){
+      errorMsg.textContent = 'Não foi possível entrar. Verifique a configuração do Firebase.';
+      tunerScreen.classList.remove('hidden');
+      chatScreen.classList.remove('active');
+    } finally {
+      enterBtn.disabled = false;
+      enterBtn.textContent = 'Entrar na sala';
+    }
+  }
+
+  async function postMessage(text, type){
+    const msgType = type || 'msg';
+    const storedText = (msgType === 'msg' && currentKey) ? encryptText(text, currentKey) : text;
+    const newRef = roomRef(currentRoom).push();
+    await newRef.set({
+      nick: currentNick,
+      clientId: clientId,
+      text: storedText,
+      type: msgType,
+      enc: (msgType === 'msg' && currentKey) ? 1 : 0,
+      ts: Date.now()
+    });
+  }
+
+  function postSystemMessage(text){ return postMessage(text, 'system'); }
+
+  function formatTime(ts){
+    const d = new Date(ts);
+    return d.getHours().toString().padStart(2,'0') + ':' + d.getMinutes().toString().padStart(2,'0');
+  }
+
+  function renderMessages(list){
+    messagesEl.innerHTML = '';
+    if (!list.length){
+      messagesEl.appendChild(emptyState);
+      return;
+    }
+    list.forEach(m => {
+      const div = document.createElement('div');
+      if (m.type === 'system'){
+        div.className = 'msg system';
+        div.textContent = m.text;
+      } else {
+        const mine = m.clientId === clientId;
+        div.className = 'msg' + (mine ? ' mine' : '');
+        const meta = document.createElement('div');
+        meta.className = 'msg-meta';
+        meta.innerHTML = escapeHtml(m.nick) + '<span class="msg-time">' + formatTime(m.ts) + '</span>';
+        const body = document.createElement('div');
+        body.textContent = (m.enc && currentKey) ? decryptText(m.text, currentKey) : m.text;
+        div.appendChild(meta);
+        div.appendChild(body);
+      }
+      messagesEl.appendChild(div);
+    });
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function escapeHtml(str){
+    const d = document.createElement('div');
+    d.textContent = str;
+    return d.innerHTML;
+  }
+
+  function startListening(){
+    stopListening();
+    const query = roomRef(currentRoom).limitToLast(200);
+    roomListener = query.on('value', snapshot => {
+      const val = snapshot.val() || {};
+      const list = Object.values(val).sort((a, b) => a.ts - b.ts);
+      renderMessages(list);
+      setStatus(true);
+    }, () => setStatus(false));
+  }
+  function stopListening(){
+    if (roomListener && currentRoom){ roomRef(currentRoom).off('value', roomListener); }
+    roomListener = null;
+  }
+
+  async function sendMessage(){
+    const text = msgInput.value.trim();
+    if (!text) return;
+    msgInput.value = '';
+    sendBtn.disabled = true;
+    try{ await postMessage(text, 'msg'); }
+    catch(e){}
+    finally {
+      sendBtn.disabled = false;
+      msgInput.focus();
+    }
+  }
+
+  async function leaveRoom(){
+    try{ await postSystemMessage(currentNick + ' saiu da sala'); } catch(e){}
+    stopListening();
+    setStatus(false);
+    chatScreen.classList.remove('active');
+    tunerScreen.classList.remove('hidden');
+    messagesEl.innerHTML = '';
+    messagesEl.appendChild(emptyState);
+    currentRoom = null;
+    currentKey = '';
+    keyInput.value = '';
+  }
+
+  enterBtn.addEventListener('click', enterRoom);
+  roomInput.addEventListener('keydown', e => { if (e.key === 'Enter') nickInput.focus(); });
+  nickInput.addEventListener('keydown', e => { if (e.key === 'Enter') enterRoom(); });
+  sendBtn.addEventListener('click', sendMessage);
+  msgInput.addEventListener('keydown', e => { if (e.key === 'Enter') sendMessage(); });
+  leaveBtn.addEventListener('click', leaveRoom);
+
+  window.addEventListener('beforeunload', () => { stopListening(); });
+})();
+</script>
+
+</body>
+</html>
