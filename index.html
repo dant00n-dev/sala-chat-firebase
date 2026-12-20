@@ -1,51 +1,9 @@
 <!DOCTYPE html>
-<!--
-  ============================================================
-  COMO CONFIGURAR (gratuito, leva ~5 minutos):
-
-  1. Vá em https://console.firebase.google.com e crie um projeto
-     (qualquer nome). Não precisa de cartão de crédito.
-  2. No menu lateral, vá em "Build" > "Realtime Database" > "Criar
-     banco de dados". Escolha uma região e inicie em "modo de teste"
-     (regras abertas por 30 dias — depois é bom apertar as regras,
-     veja o passo 5).
-  3. No menu lateral, clique na engrenagem > "Configurações do
-     projeto" > role até "Seus aplicativos" > clique no ícone "</>"
-     (Web) > registre o app (não precisa de Hosting).
-  4. Copie o objeto "firebaseConfig" que aparece e cole no lugar do
-     objeto firebaseConfig logo abaixo, substituindo os valores
-     "COLE_AQUI" / "SEU-PROJETO".
-  5. (Recomendado) Depois de testar, troque as regras do Realtime
-     Database (aba "Regras") para algo como:
-       { "rules": { "rooms": { "$room": { ".read": true, ".write": true } } } }
-     Isso já é o padrão do modo de teste — só evita que ele expire
-     e bloqueie tudo depois de 30 dias.
-  6. Hospede este arquivo .html em qualquer lugar (Netlify, Vercel,
-     GitHub Pages) ou simplesmente abra localmente no navegador —
-     como agora os dados moram no Firebase (não mais no Claude),
-     funciona de qualquer lugar, para qualquer pessoa com o arquivo
-     ou o link.
-  ============================================================
--->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Frequência — Chat por Sala</title>
-<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-database-compat.js"></script>
-<script>
-  // ====== CONFIGURAÇÃO DO FIREBASE ======
-  // Substitua pelos dados do SEU projeto Firebase (veja instruções no final do arquivo, em comentário).
-  const firebaseConfig = {
-    apiKey: "COLE_AQUI",
-    authDomain: "SEU-PROJETO.firebaseapp.com",
-    databaseURL: "https://SEU-PROJETO-default-rtdb.firebaseio.com",
-    projectId: "SEU-PROJETO",
-  };
-  firebase.initializeApp(firebaseConfig);
-  const db = firebase.database();
-</script>
 <style>
   @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap');
 
@@ -234,6 +192,11 @@
     min-height: 16px;
     font-family:'IBM Plex Mono', monospace;
   }
+  .chat-screen > .error-msg{
+    margin: 0;
+    padding: 0 14px 10px;
+    text-align: left;
+  }
 
   .chat-screen{ display:none; flex-direction:column; height: 620px; max-height: 78vh; }
   .chat-screen.active{ display:flex; }
@@ -406,14 +369,14 @@
     </div>
 
     <div class="field-row">
-      <label>Qual é a chave combinada?</label>
-      <input type="text" id="keyInput" maxlength="40" placeholder="Opcional — uma palavra ou frase combinada">
+      <label>Código opcional (não protege suas mensagens)</label>
+      <input type="text" id="keyInput" maxlength="40" placeholder="Opcional — apenas ofusca o texto">
     </div>
 
     <button class="btn" id="enterBtn">Entrar na sala</button>
     <div class="error-msg" id="errorMsg"></div>
 
-    <div class="hint">Alguém te mandou um número? Digite-o acima.<br>Para criar uma sala nova, invente um número como <b>7734</b> e mande pra quem quiser chamar.<br>Se usar chave secreta, combine o mesmo número com a outra pessoa — sem ela ninguém decifra as mensagens.</div>
+    <div class="hint">Alguém te mandou um número? Digite-o acima.<br>Para criar uma sala nova, invente um número como <b>7734</b> e mande pra quem quiser chamar.<br>O código opcional apenas ofusca o texto; não use para proteger informações privadas.</div>
   </div>
 
   <div class="chat-screen" id="chatScreen">
@@ -428,6 +391,7 @@
       <input type="text" id="msgInput" placeholder="Escreva sua mensagem…" maxlength="500">
       <button id="sendBtn">Enviar</button>
     </div>
+    <div class="error-msg" id="chatError" role="status" aria-live="polite"></div>
   </div>
 </div>
 
@@ -436,7 +400,9 @@
   let currentRoom = null;
   let currentNick = null;
   let currentKey = '';
-  let clientId = Math.random().toString(36).slice(2, 10);
+  let clientId = Math.random().toString(36).slice(2, 10).padEnd(8, '0');
+  let pollTimer = null;
+  let fetchInProgress = false;
 
   function encryptText(text, key){
     if (!key) return text;
@@ -471,6 +437,13 @@
   const sendBtn = document.getElementById('sendBtn');
   const leaveBtn = document.getElementById('leaveBtn');
   const statusDot = document.getElementById('statusDot');
+  const chatError = document.getElementById('chatError');
+
+  const appsScriptReady = window.google && google.script && google.script.run;
+  if (!appsScriptReady){
+    errorMsg.textContent = 'Abra o URL do app da Web implantado no Apps Script.';
+    enterBtn.disabled = true;
+  }
 
   roomInput.addEventListener('input', () => {
     roomInput.value = roomInput.value.replace(/[^0-9a-zA-Z]/g, '').toUpperCase();
@@ -478,8 +451,15 @@
 
   function setStatus(live){ statusDot.classList.toggle('live', !!live); }
 
-  function roomRef(room){ return db.ref('rooms/' + room + '/messages'); }
-  let roomListener = null;
+  function callAppsScript(method, value){
+    return new Promise((resolve, reject) => {
+      const runner = google.script.run
+        .withSuccessHandler(resolve)
+        .withFailureHandler(reject);
+      if (method === 'getMessages') runner.getMessages(value);
+      else runner.sendMessage(value);
+    });
+  }
 
   async function enterRoom(){
     const room = roomInput.value.trim();
@@ -490,6 +470,7 @@
     if (!room){ errorMsg.textContent = 'Digite o número da sala.'; return; }
     if (!nick){ errorMsg.textContent = 'Digite um apelido.'; return; }
 
+    if (!appsScriptReady) return;
     enterBtn.disabled = true;
     enterBtn.textContent = 'Sintonizando…';
 
@@ -500,16 +481,18 @@
 
       tunerScreen.classList.add('hidden');
       chatScreen.classList.add('active');
-      chatFreqLabel.innerHTML = room + '<span>' + (currentKey ? 'SALA ATIVA · CIFRADA' : 'SALA ATIVA') + '</span>';
+      chatError.textContent = '';
+      chatFreqLabel.innerHTML = room + '<span>SALA ATIVA</span>';
 
-      startListening();
       await postSystemMessage(nick + ' entrou na sala');
+      startListening();
       setStatus(true);
       msgInput.focus();
     } catch(err){
-      errorMsg.textContent = 'Não foi possível entrar. Verifique a configuração do Firebase.';
+      errorMsg.textContent = 'Não foi possível conectar. Confira o ID da planilha e a implantação do Apps Script.';
       tunerScreen.classList.remove('hidden');
       chatScreen.classList.remove('active');
+      currentRoom = null;
     } finally {
       enterBtn.disabled = false;
       enterBtn.textContent = 'Entrar na sala';
@@ -519,14 +502,13 @@
   async function postMessage(text, type){
     const msgType = type || 'msg';
     const storedText = (msgType === 'msg' && currentKey) ? encryptText(text, currentKey) : text;
-    const newRef = roomRef(currentRoom).push();
-    await newRef.set({
+    await callAppsScript('sendMessage', {
+      room: currentRoom,
       nick: currentNick,
       clientId: clientId,
       text: storedText,
       type: msgType,
-      enc: (msgType === 'msg' && currentKey) ? 1 : 0,
-      ts: Date.now()
+      enc: (msgType === 'msg' && currentKey) ? 1 : 0
     });
   }
 
@@ -570,28 +552,48 @@
     return d.innerHTML;
   }
 
+  async function refreshMessages(){
+    if (!currentRoom || fetchInProgress) return;
+    const room = currentRoom;
+    fetchInProgress = true;
+    try{
+      const list = await callAppsScript('getMessages', room);
+      if (currentRoom !== room) return;
+      renderMessages(list);
+      chatError.textContent = '';
+      setStatus(true);
+    } catch(err){
+      if (currentRoom === room){
+        chatError.textContent = 'Falha ao carregar mensagens. Confira o acesso à planilha e tente novamente.';
+        setStatus(false);
+      }
+    } finally {
+      fetchInProgress = false;
+    }
+  }
+
   function startListening(){
     stopListening();
-    const query = roomRef(currentRoom).limitToLast(200);
-    roomListener = query.on('value', snapshot => {
-      const val = snapshot.val() || {};
-      const list = Object.values(val).sort((a, b) => a.ts - b.ts);
-      renderMessages(list);
-      setStatus(true);
-    }, () => setStatus(false));
+    refreshMessages();
+    pollTimer = setInterval(refreshMessages, 5000);
   }
   function stopListening(){
-    if (roomListener && currentRoom){ roomRef(currentRoom).off('value', roomListener); }
-    roomListener = null;
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = null;
   }
 
   async function sendMessage(){
     const text = msgInput.value.trim();
-    if (!text) return;
-    msgInput.value = '';
+    if (!text || sendBtn.disabled) return;
     sendBtn.disabled = true;
-    try{ await postMessage(text, 'msg'); }
-    catch(e){}
+    chatError.textContent = '';
+    try{
+      await postMessage(text, 'msg');
+      msgInput.value = '';
+      refreshMessages();
+    } catch(err){
+      chatError.textContent = 'Não foi possível enviar. Confira a implantação e o acesso à planilha.';
+    }
     finally {
       sendBtn.disabled = false;
       msgInput.focus();
@@ -599,7 +601,8 @@
   }
 
   async function leaveRoom(){
-    try{ await postSystemMessage(currentNick + ' saiu da sala'); } catch(e){}
+    try{ await postSystemMessage(currentNick + ' saiu da sala'); }
+    catch(err){ errorMsg.textContent = 'Não foi possível registrar a saída na planilha.'; }
     stopListening();
     setStatus(false);
     chatScreen.classList.remove('active');
@@ -615,7 +618,9 @@
   roomInput.addEventListener('keydown', e => { if (e.key === 'Enter') nickInput.focus(); });
   nickInput.addEventListener('keydown', e => { if (e.key === 'Enter') enterRoom(); });
   sendBtn.addEventListener('click', sendMessage);
-  msgInput.addEventListener('keydown', e => { if (e.key === 'Enter') sendMessage(); });
+  msgInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter'){ e.preventDefault(); sendMessage(); }
+  });
   leaveBtn.addEventListener('click', leaveRoom);
 
   window.addEventListener('beforeunload', () => { stopListening(); });
